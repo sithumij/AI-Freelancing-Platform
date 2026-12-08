@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -7,7 +8,6 @@
     <link rel="stylesheet" href="assets/css/style.css">
 </head>
 <body>
-
 
     <header class="header">
         <nav class="navbar">
@@ -27,7 +27,6 @@
 
     <main>
 
-
         <section class="hero">
             <div class="hero-content">
 
@@ -42,6 +41,24 @@
                     Connect with talented AI freelancers, discover exciting
                     projects and bring your innovative ideas to life.
                 </p>
+
+                <form class="search-bar" action="search.php" method="GET">
+                    <select name="category" aria-label="Search category">
+                        <option value="projects">Projects</option>
+                        <option value="freelancers">Freelancers</option>
+                        <option value="skills">AI Skills</option>
+                    </select>
+
+                    <input
+                        type="search"
+                        name="q"
+                        placeholder="Search projects, freelancers or AI skills..."
+                        aria-label="Search"
+                        required
+                    >
+
+                    <button type="submit">Search</button>
+                </form>
 
                 <div class="hero-buttons">
                     <a href="projects/" class="primary-button">
@@ -105,7 +122,6 @@
             </div>
         </section>
 
-      
         <section class="cta">
             <h2>Ready to Start Your Next AI Project?</h2>
             <p>
@@ -119,10 +135,48 @@
 
     </main>
 
-  
-    <footer>
-        <p>© 2026 SkillBridge AI. All rights reserved.</p>
-        <p>Connecting AI Talent with Opportunities.</p>
+    <footer class="footer">
+        <div class="footer-container">
+
+            <div class="footer-about">
+                <a href="index.php" class="footer-logo">
+                    SkillBridge <span>AI.</span>
+                </a>
+                <p>
+                    Connecting AI talent with opportunities.
+                    Discover skilled professionals and bring
+                    innovative ideas to life.
+                </p>
+            </div>
+
+            <div class="footer-links">
+                <h3>Quick Links</h3>
+                <a href="index.php">Home</a>
+                <a href="projects/">Explore Projects</a>
+                <a href="freelancer/">Find Freelancers</a>
+                <a href="auth/register.php">Join Now</a>
+            </div>
+
+            <div class="footer-links">
+                <h3>For Members</h3>
+                <a href="auth/login.php">Login</a>
+                <a href="auth/register.php">Create Account</a>
+                <a href="projects/">Browse Projects</a>
+                <a href="freelancer/">Browse Freelancers</a>
+            </div>
+
+            <div class="footer-contact">
+                <h3>Contact Us</h3>
+                <p>Email: <a href="mailto:skillbridgeai@gmail.com">skillbridgeai@gmail.com</a></p>
+                <p>Platform: AI Freelancing Marketplace</p>
+            </div>
+
+        </div>
+
+        <div class="footer-bottom">
+            <p>© 2026 SkillBridge AI. All rights reserved.</p>
+            <p>Connecting AI Talent with Opportunities.</p>
+        </div>
     </footer>
 
 </body>
