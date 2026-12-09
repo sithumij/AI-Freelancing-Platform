@@ -1,18 +1,59 @@
 <?php
-$assignments = [
-    [
-        "project" => "Website Development",
-        "freelancer" => "John Smith",
-        "date" => "2026-12-01",
-        "status" => "Active"
-    ],
-    [
-        "project" => "Logo Design",
-        "freelancer" => "Sarah Lee",
-        "date" => "2026-12-03",
-        "status" => "Completed"
-    ]
-];
+require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../config/db.php';
+
+require_login();
+
+$userID = (int) ($_SESSION['user_id'] ?? $_SESSION['UserID'] ?? 0);
+$userRole = strtolower($_SESSION['user_role'] ?? $_SESSION['UserRole'] ?? '');
+
+$assignments = [];
+$errorMessage = '';
+
+try {
+    if ($userRole === 'client') {
+        $sql = "
+            SELECT
+                P.ProjectTitle AS ProjectName,
+                U.FullName AS OtherPerson,
+                A.AssignedDate,
+                A.AssignmentStatus
+            FROM Assignments A
+            INNER JOIN Projects P ON A.ProjectID = P.ProjectID
+            INNER JOIN Freelancers F ON A.FreelancerID = F.FreelancerID
+            INNER JOIN Users U ON F.UserID = U.UserID
+            INNER JOIN Clients C ON P.ClientID = C.ClientID
+            WHERE C.UserID = ?
+            ORDER BY A.AssignedDate DESC
+        ";
+    } elseif ($userRole === 'freelancer') {
+        $sql = "
+            SELECT
+                P.ProjectTitle AS ProjectName,
+                U.FullName AS OtherPerson,
+                A.AssignedDate,
+                A.AssignmentStatus
+            FROM Assignments A
+            INNER JOIN Projects P ON A.ProjectID = P.ProjectID
+            INNER JOIN Clients C ON P.ClientID = C.ClientID
+            INNER JOIN Users U ON C.UserID = U.UserID
+            INNER JOIN Freelancers F ON A.FreelancerID = F.FreelancerID
+            WHERE F.UserID = ?
+            ORDER BY A.AssignedDate DESC
+        ";
+    } else {
+        http_response_code(403);
+        exit('You do not have permission to view this page.');
+    }
+
+    $stmt = $conn->prepare($sql);
+    $stmt->execute([$userID]);
+    $assignments = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+} catch (PDOException $e) {
+    error_log('Assignments page error: ' . $e->getMessage());
+    $errorMessage = 'Unable to load assignments. Please try again.';
+}
 ?>
 
 <!DOCTYPE html>
@@ -50,6 +91,7 @@ $assignments = [
             margin-bottom: 22px;
             border-radius: 14px;
             box-shadow: 0 5px 25px rgba(23, 37, 84, 0.08);
+            border: 1px solid #eef0f5;
         }
 
         .assignment-card h2 {
@@ -84,17 +126,26 @@ $assignments = [
             color: #166534;
         }
 
-        .status-pending {
-            background: #fef3c7;
-            color: #92400e;
+        .status-cancelled {
+            background: #fee2e2;
+            color: #991b1b;
         }
 
-        .empty-message {
+        .empty-message,
+        .error-message {
             background: #fff;
             padding: 30px;
             border-radius: 12px;
-            color: #64748b;
             text-align: center;
+        }
+
+        .empty-message {
+            color: #64748b;
+        }
+
+        .error-message {
+            color: #991b1b;
+            background: #fee2e2;
         }
 
         @media (max-width: 600px) {
@@ -127,7 +178,13 @@ $assignments = [
         <p>View and track your assigned projects.</p>
     </div>
 
-    <?php if (empty($assignments)): ?>
+    <?php if ($errorMessage !== ''): ?>
+
+        <div class="error-message">
+            <?= e($errorMessage) ?>
+        </div>
+
+    <?php elseif (empty($assignments)): ?>
 
         <div class="empty-message">
             <p>You currently have no project assignments.</p>
@@ -140,23 +197,26 @@ $assignments = [
             <div class="assignment-card">
 
                 <h2>
-                    <?= htmlspecialchars($assignment["project"], ENT_QUOTES, 'UTF-8') ?>
+                    <?= e($assignment['ProjectName']) ?>
                 </h2>
 
                 <p>
-                    <strong>Freelancer:</strong>
-                    <?= htmlspecialchars($assignment["freelancer"], ENT_QUOTES, 'UTF-8') ?>
+                    <strong>
+                        <?= $userRole === 'client' ? 'Freelancer:' : 'Client:' ?>
+                    </strong>
+                    <?= e($assignment['OtherPerson']) ?>
                 </p>
 
                 <p>
                     <strong>Assigned Date:</strong>
-                    <?= htmlspecialchars($assignment["date"], ENT_QUOTES, 'UTF-8') ?>
+                    <?= e(date('d M Y', strtotime($assignment['AssignedDate']))) ?>
                 </p>
 
                 <p>
                     <strong>Status:</strong>
-                    <span class="assignment-status status-<?= strtolower($assignment["status"]) ?>">
-                        <?= htmlspecialchars($assignment["status"], ENT_QUOTES, 'UTF-8') ?>
+
+                    <span class="assignment-status status-<?= strtolower(e($assignment['AssignmentStatus'])) ?>">
+                        <?= e($assignment['AssignmentStatus']) ?>
                     </span>
                 </p>
 

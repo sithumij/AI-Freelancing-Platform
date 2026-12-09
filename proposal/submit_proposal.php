@@ -95,7 +95,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
         } catch (PDOException $e) {
-            $message = 'Unable to submit your proposal. Please try again.';
+           $message = 'Database error: ' . $e->getMessage();
             $messageType = 'error';
         }
     }
@@ -266,13 +266,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             </div>
 
             <div class="form-group">
-                <label for="duration">Estimated Duration</label>
+              <label for="duration">Estimated Duration (days)</label>
                 <input
-                    type="text"
+                    type="number"
                     id="duration"
                     name="duration"
-                    maxlength="100"
-                    placeholder="Example: 2 weeks"
+                    placeholder="Example: 14"
                     value="<?= htmlspecialchars($duration, ENT_QUOTES, 'UTF-8') ?>"
                     required
                 >

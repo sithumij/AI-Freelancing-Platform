@@ -22,15 +22,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             $conn->beginTransaction();
 
+            // Check that this proposal belongs to the logged-in client.
             $check = $conn->prepare("
-                SELECT P.ProposalID, P.ProjectID, P.FreelancerID,
-                       P.ProposalStatus, PR.ProjectStatus
+                SELECT
+                    P.ProposalID,
+                    P.ProjectID,
+                    P.FreelancerID,
+                    P.ProposalStatus,
+                    PR.ProjectStatus
                 FROM Proposals P
                 INNER JOIN Projects PR WITH (UPDLOCK, HOLDLOCK)
                     ON P.ProjectID = PR.ProjectID
-                INNER JOIN Clients C ON PR.ClientID = C.ClientID
-                WHERE P.ProposalID = ? AND C.UserID = ?
+                INNER JOIN Clients C
+                    ON PR.ClientID = C.ClientID
+                WHERE P.ProposalID = ?
+                  AND C.UserID = ?
             ");
+
             $check->execute([$proposalID, $userID]);
             $proposal = $check->fetch(PDO::FETCH_ASSOC);
 
@@ -43,9 +51,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     throw new Exception('This project is no longer open.');
                 }
 
+                // Prevent a second assignment for the same project.
                 $existing = $conn->prepare(
                     'SELECT AssignmentID FROM Assignments WHERE ProjectID = ?'
                 );
+
                 $existing->execute([$proposal['ProjectID']]);
 
                 if ($existing->fetch()) {
@@ -53,11 +63,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
 
+            // Update the selected proposal.
             $update = $conn->prepare("
                 UPDATE Proposals
                 SET ProposalStatus = ?
-                WHERE ProposalID = ? AND ProposalStatus = 'Pending'
+                WHERE ProposalID = ?
+                  AND ProposalStatus = 'Pending'
             ");
+
             $update->execute([$decision, $proposalID]);
 
             if ($update->rowCount() !== 1) {
@@ -65,14 +78,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             if ($decision === 'Accepted') {
+
+                // Create an assignment for the accepted freelancer.
                 $insert = $conn->prepare("
                     INSERT INTO Assignments
                         (ProjectID, FreelancerID, ProposalID, AssignmentStatus)
                     VALUES (?, ?, ?, 'Active')
                 ");
+
                 $insert->execute([
                     $proposal['ProjectID'],
                     $proposal['FreelancerID'],
+                    $proposalID
+                ]);
+
+                // Automatically reject all other pending proposals
+                // submitted for the same project.
+                $rejectOthers = $conn->prepare("
+                    UPDATE Proposals
+                    SET ProposalStatus = 'Rejected'
+                    WHERE ProjectID = ?
+                      AND ProposalID <> ?
+                      AND ProposalStatus = 'Pending'
+                ");
+
+                $rejectOthers->execute([
+                    $proposal['ProjectID'],
                     $proposalID
                 ]);
             }
@@ -80,8 +111,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $conn->commit();
 
             $message = $decision === 'Accepted'
-                ? 'Proposal accepted and project assignment created successfully.'
+                ? 'Proposal accepted, assignment created, and other pending proposals rejected successfully.'
                 : 'Proposal rejected successfully.';
+
             $messageType = 'success';
 
         } catch (Throwable $e) {
@@ -92,11 +124,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $message = $e instanceof PDOException
                 ? 'Unable to update the proposal. Please try again.'
                 : $e->getMessage();
+
             $messageType = 'error';
         }
     }
 }
 
+// Retrieve proposals belonging to the logged-in client.
 $proposalQuery = $conn->prepare("
     SELECT
         P.ProposalID,
@@ -108,13 +142,18 @@ $proposalQuery = $conn->prepare("
         PR.ProjectTitle,
         U.FullName AS FreelancerName
     FROM Proposals P
-    INNER JOIN Projects PR ON P.ProjectID = PR.ProjectID
-    INNER JOIN Clients C ON PR.ClientID = C.ClientID
-    INNER JOIN Freelancers F ON P.FreelancerID = F.FreelancerID
-    INNER JOIN Users U ON F.UserID = U.UserID
+    INNER JOIN Projects PR
+        ON P.ProjectID = PR.ProjectID
+    INNER JOIN Clients C
+        ON PR.ClientID = C.ClientID
+    INNER JOIN Freelancers F
+        ON P.FreelancerID = F.FreelancerID
+    INNER JOIN Users U
+        ON F.UserID = U.UserID
     WHERE C.UserID = ?
     ORDER BY P.SubmittedAt DESC
 ");
+
 $proposalQuery->execute([$userID]);
 $proposals = $proposalQuery->fetchAll(PDO::FETCH_ASSOC);
 
@@ -126,7 +165,9 @@ $csrfToken = csrf_token();
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
     <title>Received Proposals | SkillBridge AI</title>
+
     <link rel="stylesheet" href="../assets/css/style.css">
 
     <style>
@@ -136,13 +177,19 @@ $csrfToken = csrf_token();
             padding: 0 20px;
         }
 
-        .proposal-header { margin-bottom: 30px; }
+        .proposal-header {
+            margin-bottom: 30px;
+        }
 
         .proposal-header h1,
-        .proposal-card h2 { color: #172554; }
+        .proposal-card h2 {
+            color: #172554;
+        }
 
         .proposal-header p,
-        .proposal-card p { color: #64748b; }
+        .proposal-card p {
+            color: #64748b;
+        }
 
         .proposal-card,
         .empty-message {
@@ -150,11 +197,13 @@ $csrfToken = csrf_token();
             padding: 28px;
             margin-bottom: 22px;
             border-radius: 14px;
-            box-shadow: 0 5px 25px rgba(23,37,84,.08);
+            box-shadow: 0 5px 25px rgba(23, 37, 84, .08);
             border: 1px solid #eef0f5;
         }
 
-        .proposal-card strong { color: #172554; }
+        .proposal-card strong {
+            color: #172554;
+        }
 
         .status {
             display: inline-block;
@@ -164,9 +213,20 @@ $csrfToken = csrf_token();
             font-weight: 600;
         }
 
-        .status-pending { background: #fef3c7; color: #92400e; }
-        .status-accepted { background: #dcfce7; color: #166534; }
-        .status-rejected { background: #fee2e2; color: #991b1b; }
+        .status-pending {
+            background: #fef3c7;
+            color: #92400e;
+        }
+
+        .status-accepted {
+            background: #dcfce7;
+            color: #166534;
+        }
+
+        .status-rejected {
+            background: #fee2e2;
+            color: #991b1b;
+        }
 
         .proposal-actions {
             display: flex;
@@ -183,8 +243,13 @@ $csrfToken = csrf_token();
             cursor: pointer;
         }
 
-        .accept-button { background: #16a34a; }
-        .reject-button { background: #dc2626; }
+        .accept-button {
+            background: #16a34a;
+        }
+
+        .reject-button {
+            background: #dc2626;
+        }
 
         .message {
             padding: 14px 18px;
@@ -192,14 +257,29 @@ $csrfToken = csrf_token();
             border-radius: 8px;
         }
 
-        .message.success { background: #dcfce7; color: #166534; }
-        .message.error { background: #fee2e2; color: #991b1b; }
+        .message.success {
+            background: #dcfce7;
+            color: #166534;
+        }
 
-        .empty-message { color: #64748b; text-align: center; }
+        .message.error {
+            background: #fee2e2;
+            color: #991b1b;
+        }
+
+        .empty-message {
+            color: #64748b;
+            text-align: center;
+        }
 
         @media (max-width: 600px) {
-            .proposal-actions { flex-direction: column; }
-            .proposal-actions button { width: 100%; }
+            .proposal-actions {
+                flex-direction: column;
+            }
+
+            .proposal-actions button {
+                width: 100%;
+            }
         }
     </style>
 </head>
@@ -208,7 +288,10 @@ $csrfToken = csrf_token();
 
 <header class="header">
     <nav class="navbar">
-        <a href="../index.php" class="logo">SkillBridge <span>AI.</span></a>
+        <a href="../index.php" class="logo">
+            SkillBridge <span>AI.</span>
+        </a>
+
         <ul class="nav-links">
             <li><a href="../index.php">Home</a></li>
             <li><a href="../projects/index.php">Projects</a></li>
@@ -226,7 +309,7 @@ $csrfToken = csrf_token();
     </div>
 
     <?php if ($message !== ''): ?>
-        <div class="message <?= $messageType ?>" role="status">
+        <div class="message <?= e($messageType) ?>" role="status">
             <?= e($message) ?>
         </div>
     <?php endif; ?>
@@ -242,6 +325,7 @@ $csrfToken = csrf_token();
         <?php foreach ($proposals as $proposal): ?>
 
             <div class="proposal-card">
+
                 <h2><?= e($proposal['ProjectTitle']) ?></h2>
 
                 <p>
@@ -251,7 +335,7 @@ $csrfToken = csrf_token();
 
                 <p>
                     <strong>Proposed Amount:</strong>
-                    $<?= number_format((float)$proposal['ProposedAmount'], 2) ?>
+                    $<?= number_format((float) $proposal['ProposedAmount'], 2) ?>
                 </p>
 
                 <p>
@@ -271,27 +355,52 @@ $csrfToken = csrf_token();
 
                 <p>
                     <strong>Status:</strong>
+
                     <span class="status status-<?= strtolower(e($proposal['ProposalStatus'])) ?>">
                         <?= e($proposal['ProposalStatus']) ?>
                     </span>
                 </p>
 
                 <?php if ($proposal['ProposalStatus'] === 'Pending'): ?>
-                    <form method="POST" class="proposal-actions">
-                        <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
-                        <input type="hidden" name="proposal_id" value="<?= (int)$proposal['ProposalID'] ?>">
 
-                        <button type="submit" name="decision" value="Accepted"
-                                class="accept-button">
+                    <form method="POST" class="proposal-actions">
+
+                        <input
+                            type="hidden"
+                            name="csrf_token"
+                            value="<?= e($csrfToken) ?>"
+                        >
+
+                        <input
+                            type="hidden"
+                            name="proposal_id"
+                            value="<?= (int) $proposal['ProposalID'] ?>"
+                        >
+
+                        <button
+                            type="submit"
+                            name="decision"
+                            value="Accepted"
+                            class="accept-button"
+                            onclick="return confirm('Accept this proposal and reject the other pending proposals for this project?');"
+                        >
                             Accept Proposal
                         </button>
 
-                        <button type="submit" name="decision" value="Rejected"
-                                class="reject-button">
+                        <button
+                            type="submit"
+                            name="decision"
+                            value="Rejected"
+                            class="reject-button"
+                            onclick="return confirm('Are you sure you want to reject this proposal?');"
+                        >
                             Reject Proposal
                         </button>
+
                     </form>
+
                 <?php endif; ?>
+
             </div>
 
         <?php endforeach; ?>
@@ -301,10 +410,18 @@ $csrfToken = csrf_token();
 </main>
 
 <footer class="footer">
+
     <div class="footer-container">
+
         <div class="footer-about">
-            <a href="../index.php" class="footer-logo">SkillBridge <span>AI.</span></a>
-            <p>Connecting AI talent with opportunities. Discover skilled professionals and bring innovative ideas to life.</p>
+            <a href="../index.php" class="footer-logo">
+                SkillBridge <span>AI.</span>
+            </a>
+
+            <p>
+                Connecting AI talent with opportunities.
+                Discover skilled professionals and bring innovative ideas to life.
+            </p>
         </div>
 
         <div class="footer-links">
@@ -325,15 +442,22 @@ $csrfToken = csrf_token();
 
         <div class="footer-contact">
             <h3>Contact Us</h3>
-            <p>Email: <a href="mailto:skillbridgeai@gmail.com">skillbridgeai@gmail.com</a></p>
+            <p>
+                Email:
+                <a href="mailto:skillbridgeai@gmail.com">
+                    skillbridgeai@gmail.com
+                </a>
+            </p>
             <p>Platform: AI Freelancing Marketplace</p>
         </div>
+
     </div>
 
     <div class="footer-bottom">
         <p>© 2026 SkillBridge AI. All rights reserved.</p>
         <p>Connecting AI Talent with Opportunities.</p>
     </div>
+
 </footer>
 
 </body>
