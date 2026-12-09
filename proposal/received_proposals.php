@@ -1,35 +1,124 @@
 <?php
-$proposals = [
-    [
-        "freelancer" => "John Smith",
-        "project" => "Website Development",
-        "amount" => "500",
-        "duration" => "2 weeks",
-        "status" => "Pending"
-    ],
-    [
-        "freelancer" => "Sarah Lee",
-        "project" => "Logo Design",
-        "amount" => "150",
-        "duration" => "5 days",
-        "status" => "Pending"
-    ]
-];
+require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../config/db.php';
 
-if ($_SERVER["REQUEST_METHOD"] === "POST") {
-    $index = filter_input(INPUT_POST, "proposal_index", FILTER_VALIDATE_INT);
-    $decision = $_POST["decision"] ?? "";
+require_role('Client');
 
-    if (
-        $index !== false &&
-        $index !== null &&
-        isset($proposals[$index]) &&
-        $proposals[$index]["status"] === "Pending" &&
-        in_array($decision, ["Accepted", "Rejected"], true)
-    ) {
-        $proposals[$index]["status"] = $decision;
+$userID = (int) $_SESSION['user_id'];
+$message = '';
+$messageType = '';
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $proposalID = filter_input(INPUT_POST, 'proposal_id', FILTER_VALIDATE_INT);
+    $decision = $_POST['decision'] ?? '';
+
+    if (!csrf_is_valid()) {
+        $message = 'Your form expired. Please refresh and try again.';
+        $messageType = 'error';
+    } elseif (!$proposalID || !in_array($decision, ['Accepted', 'Rejected'], true)) {
+        $message = 'Invalid proposal action.';
+        $messageType = 'error';
+    } else {
+        try {
+            $conn->beginTransaction();
+
+            $check = $conn->prepare("
+                SELECT P.ProposalID, P.ProjectID, P.FreelancerID,
+                       P.ProposalStatus, PR.ProjectStatus
+                FROM Proposals P
+                INNER JOIN Projects PR WITH (UPDLOCK, HOLDLOCK)
+                    ON P.ProjectID = PR.ProjectID
+                INNER JOIN Clients C ON PR.ClientID = C.ClientID
+                WHERE P.ProposalID = ? AND C.UserID = ?
+            ");
+            $check->execute([$proposalID, $userID]);
+            $proposal = $check->fetch(PDO::FETCH_ASSOC);
+
+            if (!$proposal || $proposal['ProposalStatus'] !== 'Pending') {
+                throw new Exception('This proposal is no longer available.');
+            }
+
+            if ($decision === 'Accepted') {
+                if ($proposal['ProjectStatus'] !== 'Open') {
+                    throw new Exception('This project is no longer open.');
+                }
+
+                $existing = $conn->prepare(
+                    'SELECT AssignmentID FROM Assignments WHERE ProjectID = ?'
+                );
+                $existing->execute([$proposal['ProjectID']]);
+
+                if ($existing->fetch()) {
+                    throw new Exception('This project already has an assignment.');
+                }
+            }
+
+            $update = $conn->prepare("
+                UPDATE Proposals
+                SET ProposalStatus = ?
+                WHERE ProposalID = ? AND ProposalStatus = 'Pending'
+            ");
+            $update->execute([$decision, $proposalID]);
+
+            if ($update->rowCount() !== 1) {
+                throw new Exception('The proposal could not be updated.');
+            }
+
+            if ($decision === 'Accepted') {
+                $insert = $conn->prepare("
+                    INSERT INTO Assignments
+                        (ProjectID, FreelancerID, ProposalID, AssignmentStatus)
+                    VALUES (?, ?, ?, 'Active')
+                ");
+                $insert->execute([
+                    $proposal['ProjectID'],
+                    $proposal['FreelancerID'],
+                    $proposalID
+                ]);
+            }
+
+            $conn->commit();
+
+            $message = $decision === 'Accepted'
+                ? 'Proposal accepted and project assignment created successfully.'
+                : 'Proposal rejected successfully.';
+            $messageType = 'success';
+
+        } catch (Throwable $e) {
+            if ($conn->inTransaction()) {
+                $conn->rollBack();
+            }
+
+            $message = $e instanceof PDOException
+                ? 'Unable to update the proposal. Please try again.'
+                : $e->getMessage();
+            $messageType = 'error';
+        }
     }
 }
+
+$proposalQuery = $conn->prepare("
+    SELECT
+        P.ProposalID,
+        P.ProposedAmount,
+        P.EstimatedDuration,
+        P.ProposalDescription,
+        P.ProposalStatus,
+        P.SubmittedAt,
+        PR.ProjectTitle,
+        U.FullName AS FreelancerName
+    FROM Proposals P
+    INNER JOIN Projects PR ON P.ProjectID = PR.ProjectID
+    INNER JOIN Clients C ON PR.ClientID = C.ClientID
+    INNER JOIN Freelancers F ON P.FreelancerID = F.FreelancerID
+    INNER JOIN Users U ON F.UserID = U.UserID
+    WHERE C.UserID = ?
+    ORDER BY P.SubmittedAt DESC
+");
+$proposalQuery->execute([$userID]);
+$proposals = $proposalQuery->fetchAll(PDO::FETCH_ASSOC);
+
+$csrfToken = csrf_token();
 ?>
 
 <!DOCTYPE html>
@@ -38,7 +127,6 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Received Proposals | SkillBridge AI</title>
-
     <link rel="stylesheet" href="../assets/css/style.css">
 
     <style>
@@ -48,40 +136,25 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             padding: 0 20px;
         }
 
-        .proposal-header {
-            margin-bottom: 30px;
-        }
+        .proposal-header { margin-bottom: 30px; }
 
-        .proposal-header h1 {
-            color: #172554;
-            margin-bottom: 10px;
-        }
+        .proposal-header h1,
+        .proposal-card h2 { color: #172554; }
 
-        .proposal-header p {
-            color: #64748b;
-        }
+        .proposal-header p,
+        .proposal-card p { color: #64748b; }
 
-        .proposal-card {
+        .proposal-card,
+        .empty-message {
             background: #fff;
-            padding: 30px;
+            padding: 28px;
             margin-bottom: 22px;
             border-radius: 14px;
-            box-shadow: 0 5px 25px rgba(23, 37, 84, 0.08);
+            box-shadow: 0 5px 25px rgba(23,37,84,.08);
+            border: 1px solid #eef0f5;
         }
 
-        .proposal-card h2 {
-            color: #172554;
-            margin-bottom: 20px;
-        }
-
-        .proposal-card p {
-            color: #64748b;
-            margin-bottom: 15px;
-        }
-
-        .proposal-card strong {
-            color: #172554;
-        }
+        .proposal-card strong { color: #172554; }
 
         .status {
             display: inline-block;
@@ -91,20 +164,9 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             font-weight: 600;
         }
 
-        .status-pending {
-            background: #fef3c7;
-            color: #92400e;
-        }
-
-        .status-accepted {
-            background: #dcfce7;
-            color: #166534;
-        }
-
-        .status-rejected {
-            background: #fee2e2;
-            color: #991b1b;
-        }
+        .status-pending { background: #fef3c7; color: #92400e; }
+        .status-accepted { background: #dcfce7; color: #166534; }
+        .status-rejected { background: #fee2e2; color: #991b1b; }
 
         .proposal-actions {
             display: flex;
@@ -113,7 +175,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         }
 
         .proposal-actions button {
-            padding: 11px 25px;
+            padding: 11px 22px;
             border: none;
             border-radius: 8px;
             color: #fff;
@@ -121,42 +183,23 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             cursor: pointer;
         }
 
-        .accept-button {
-            background: #16a34a;
+        .accept-button { background: #16a34a; }
+        .reject-button { background: #dc2626; }
+
+        .message {
+            padding: 14px 18px;
+            margin-bottom: 22px;
+            border-radius: 8px;
         }
 
-        .accept-button:hover {
-            background: #15803d;
-        }
+        .message.success { background: #dcfce7; color: #166534; }
+        .message.error { background: #fee2e2; color: #991b1b; }
 
-        .reject-button {
-            background: #dc2626;
-        }
-
-        .reject-button:hover {
-            background: #b91c1c;
-        }
-
-        .empty-message {
-            background: #fff;
-            padding: 30px;
-            border-radius: 12px;
-            color: #64748b;
-            text-align: center;
-        }
+        .empty-message { color: #64748b; text-align: center; }
 
         @media (max-width: 600px) {
-            .proposal-actions {
-                flex-direction: column;
-            }
-
-            .proposal-actions button {
-                width: 100%;
-            }
-
-            .proposal-card {
-                padding: 22px;
-            }
+            .proposal-actions { flex-direction: column; }
+            .proposal-actions button { width: 100%; }
         }
     </style>
 </head>
@@ -166,7 +209,6 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 <header class="header">
     <nav class="navbar">
         <a href="../index.php" class="logo">SkillBridge <span>AI.</span></a>
-
         <ul class="nav-links">
             <li><a href="../index.php">Home</a></li>
             <li><a href="../projects/index.php">Projects</a></li>
@@ -180,77 +222,76 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
     <div class="proposal-header">
         <h1>Received Proposals</h1>
-        <p>Review proposals submitted by freelancers and choose the right person for your project.</p>
+        <p>Review proposals submitted by freelancers for your projects.</p>
     </div>
+
+    <?php if ($message !== ''): ?>
+        <div class="message <?= $messageType ?>" role="status">
+            <?= e($message) ?>
+        </div>
+    <?php endif; ?>
 
     <?php if (empty($proposals)): ?>
 
         <div class="empty-message">
-            <p>No proposals have been received yet.</p>
+            <p>No proposals have been received for your projects yet.</p>
         </div>
 
     <?php else: ?>
 
-        <?php foreach ($proposals as $index => $proposal): ?>
+        <?php foreach ($proposals as $proposal): ?>
 
             <div class="proposal-card">
-
-                <h2>
-                    <?= htmlspecialchars($proposal["project"], ENT_QUOTES, 'UTF-8') ?>
-                </h2>
+                <h2><?= e($proposal['ProjectTitle']) ?></h2>
 
                 <p>
                     <strong>Freelancer:</strong>
-                    <?= htmlspecialchars($proposal["freelancer"], ENT_QUOTES, 'UTF-8') ?>
+                    <?= e($proposal['FreelancerName']) ?>
                 </p>
 
                 <p>
                     <strong>Proposed Amount:</strong>
-                    $<?= htmlspecialchars($proposal["amount"], ENT_QUOTES, 'UTF-8') ?>
+                    $<?= number_format((float)$proposal['ProposedAmount'], 2) ?>
                 </p>
 
                 <p>
                     <strong>Estimated Duration:</strong>
-                    <?= htmlspecialchars($proposal["duration"], ENT_QUOTES, 'UTF-8') ?>
+                    <?= e($proposal['EstimatedDuration']) ?> days
+                </p>
+
+                <p>
+                    <strong>Description:</strong>
+                    <?= nl2br(e($proposal['ProposalDescription'])) ?>
+                </p>
+
+                <p>
+                    <strong>Submitted:</strong>
+                    <?= e($proposal['SubmittedAt']) ?>
                 </p>
 
                 <p>
                     <strong>Status:</strong>
-                    <span class="status status-<?= strtolower($proposal["status"]) ?>">
-                        <?= htmlspecialchars($proposal["status"], ENT_QUOTES, 'UTF-8') ?>
+                    <span class="status status-<?= strtolower(e($proposal['ProposalStatus'])) ?>">
+                        <?= e($proposal['ProposalStatus']) ?>
                     </span>
                 </p>
 
-                <?php if ($proposal["status"] === "Pending"): ?>
-
+                <?php if ($proposal['ProposalStatus'] === 'Pending'): ?>
                     <form method="POST" class="proposal-actions">
+                        <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
+                        <input type="hidden" name="proposal_id" value="<?= (int)$proposal['ProposalID'] ?>">
 
-                        <input
-                            type="hidden"
-                            name="proposal_index"
-                            value="<?= $index ?>"
-                        >
-
-                        <button
-                            type="submit"
-                            name="decision"
-                            value="Accepted"
-                            class="accept-button">
+                        <button type="submit" name="decision" value="Accepted"
+                                class="accept-button">
                             Accept Proposal
                         </button>
 
-                        <button
-                            type="submit"
-                            name="decision"
-                            value="Rejected"
-                            class="reject-button">
+                        <button type="submit" name="decision" value="Rejected"
+                                class="reject-button">
                             Reject Proposal
                         </button>
-
                     </form>
-
                 <?php endif; ?>
-
             </div>
 
         <?php endforeach; ?>
@@ -260,18 +301,10 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 </main>
 
 <footer class="footer">
-
     <div class="footer-container">
-
         <div class="footer-about">
-            <a href="../index.php" class="footer-logo">
-                SkillBridge <span>AI.</span>
-            </a>
-
-            <p>
-                Connecting AI talent with opportunities.
-                Discover skilled professionals and bring innovative ideas to life.
-            </p>
+            <a href="../index.php" class="footer-logo">SkillBridge <span>AI.</span></a>
+            <p>Connecting AI talent with opportunities. Discover skilled professionals and bring innovative ideas to life.</p>
         </div>
 
         <div class="footer-links">
@@ -292,22 +325,15 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
         <div class="footer-contact">
             <h3>Contact Us</h3>
-            <p>
-                Email:
-                <a href="mailto:skillbridgeai@gmail.com">
-                    skillbridgeai@gmail.com
-                </a>
-            </p>
+            <p>Email: <a href="mailto:skillbridgeai@gmail.com">skillbridgeai@gmail.com</a></p>
             <p>Platform: AI Freelancing Marketplace</p>
         </div>
-
     </div>
 
     <div class="footer-bottom">
         <p>© 2026 SkillBridge AI. All rights reserved.</p>
         <p>Connecting AI Talent with Opportunities.</p>
     </div>
-
 </footer>
 
 </body>
