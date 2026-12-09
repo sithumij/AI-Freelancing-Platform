@@ -1,183 +1,518 @@
-
 <?php
-require_once(__DIR__ . '/../config/db.php');
+require_once __DIR__ . '/includes/auth.php';
+require_once __DIR__ . '/config/db.php';
 
-$message = "";
+require_role('Admin');
 
-// ADD SERVICE
-if (isset($_POST['add_service'])) {
-    $name = trim($_POST['ServiceName']);
-    $category = trim($_POST['ServiceCategory']);
-    $description = trim($_POST['ServiceDescription']);
+$escape = static function ($value) {
+    return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
+};
 
-    try {
-        $sql = "INSERT INTO AIServices
-                (ServiceName, ServiceCategory, ServiceDescription)
-                VALUES (?, ?, ?)";
+$message = '';
+$messageType = '';
 
-        $stmt = $conn->prepare($sql);
-        $stmt->execute([$name, $category, $description]);
+/* Add AI service */
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_service'])) {
 
-        $message = "Service added successfully!";
-    } catch (PDOException $e) {
-        $message = "Error: " . $e->getMessage();
+    $serviceName = trim($_POST['service_name'] ?? '');
+    $serviceCategory = trim($_POST['service_category'] ?? '');
+    $serviceDescription = trim($_POST['service_description'] ?? '');
+
+    if ($serviceName === '' || $serviceCategory === '') {
+        $message = 'Please enter a service name and category.';
+        $messageType = 'error';
+    } else {
+        try {
+            $sql = "INSERT INTO AIServices
+                    (ServiceName, ServiceCategory, ServiceDescription)
+                    VALUES (:name, :category, :description)";
+
+            $stmt = $conn->prepare($sql);
+            $stmt->execute([
+                ':name' => $serviceName,
+                ':category' => $serviceCategory,
+                ':description' => $serviceDescription
+            ]);
+
+            $message = 'AI Service added successfully!';
+            $messageType = 'success';
+
+        } catch (PDOException $e) {
+            $message = 'Unable to add the service. It may already exist.';
+            $messageType = 'error';
+        }
     }
 }
 
-// DELETE SERVICE
-if (isset($_GET['delete'])) {
-    $id = (int) $_GET['delete'];
+/* Delete AI service */
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_service'])) {
 
-    try {
-        $stmt = $conn->prepare(
-            "DELETE FROM AIServices WHERE ServiceID = ?"
-        );
-        $stmt->execute([$id]);
+    $serviceID = filter_input(INPUT_POST, 'service_id', FILTER_VALIDATE_INT);
 
-        $message = "Service deleted successfully!";
-    } catch (PDOException $e) {
-        $message = "Error: " . $e->getMessage();
+    if ($serviceID) {
+        try {
+            $stmt = $conn->prepare(
+                "DELETE FROM AIServices WHERE ServiceID = :id"
+            );
+
+            $stmt->execute([':id' => $serviceID]);
+
+            if ($stmt->rowCount() > 0) {
+                $message = 'AI Service deleted successfully!';
+                $messageType = 'success';
+            } else {
+                $message = 'Service not found.';
+                $messageType = 'error';
+            }
+
+        } catch (PDOException $e) {
+            $message = 'This service cannot be deleted because it is being used elsewhere.';
+            $messageType = 'error';
+        }
+    } else {
+        $message = 'Invalid service selected.';
+        $messageType = 'error';
     }
 }
 
-// GET SERVICES
-$stmt = $conn->query(
-    "SELECT * FROM AIServices ORDER BY ServiceID DESC"
-);
-$services = $stmt->fetchAll(PDO::FETCH_ASSOC);
+/* Retrieve AI services */
+try {
+    $stmt = $conn->query(
+        "SELECT ServiceID, ServiceName, ServiceCategory, ServiceDescription
+         FROM AIServices
+         ORDER BY ServiceID DESC"
+    );
+
+    $services = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+} catch (PDOException $e) {
+    $services = [];
+    $message = 'Unable to load AI services.';
+    $messageType = 'error';
+}
 ?>
 
 <!DOCTYPE html>
-<html>
+<html lang="en">
+
 <head>
-    <title>Manage AI Services</title>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Manage AI Services | SkillBridge AI</title>
+
+    <link rel="stylesheet" href="assets/css/style.css">
 
     <style>
-        body {
-            font-family: Arial;
-            background: #f4f6f9;
+        /* Main content */
+        .admin-content {
+            width: 90%;
+            max-width: 1150px;
+            margin: 55px auto;
+            min-height: 550px;
+        }
+
+        .admin-heading {
+            margin-bottom: 30px;
+        }
+
+        .admin-heading h1 {
+            color: #172554;
+            font-size: 32px;
+            margin-bottom: 10px;
+        }
+
+        .admin-heading p {
+            color: #64748B;
+            font-size: 15px;
+        }
+
+        /* Content cards */
+        .admin-card {
+            background: #FFFFFF;
             padding: 30px;
+            border-radius: 14px;
+            margin-bottom: 30px;
+            box-shadow: 0 4px 18px rgba(23, 37, 84, 0.07);
         }
 
-        .container {
-            background: white;
-            padding: 25px;
-            border-radius: 10px;
-            max-width: 900px;
-            margin: auto;
+        .admin-card h2 {
+            color: #172554;
+            font-size: 22px;
+            margin-bottom: 22px;
         }
 
-        input, textarea {
+        /* Form */
+        .form-group {
+            margin-bottom: 20px;
+        }
+
+        .form-group label {
+            display: block;
+            color: #172554;
+            font-weight: 600;
+            margin-bottom: 8px;
+        }
+
+        .form-group input,
+        .form-group textarea {
             width: 100%;
-            padding: 10px;
-            margin: 8px 0 15px;
-            box-sizing: border-box;
+            padding: 13px 15px;
+            border: 1px solid #D7DDF0;
+            border-radius: 8px;
+            font-family: inherit;
+            font-size: 14px;
+            background: #FFFFFF;
         }
 
-        button {
-            background: #2563eb;
-            color: white;
-            padding: 10px 18px;
+        .form-group input:focus,
+        .form-group textarea:focus {
+            outline: none;
+            border-color: #4F67E8;
+            box-shadow: 0 0 0 3px rgba(79, 103, 232, 0.12);
+        }
+
+        .form-group textarea {
+            min-height: 110px;
+            resize: vertical;
+        }
+
+        .admin-button {
+            background: #4F67E8;
+            color: #FFFFFF;
             border: none;
+            padding: 12px 24px;
+            border-radius: 8px;
+            font-size: 14px;
+            font-weight: 600;
             cursor: pointer;
-            border-radius: 5px;
+            transition: 0.2s;
         }
 
-        table {
+        .admin-button:hover {
+            background: #354DC8;
+        }
+
+        /* Feedback messages */
+        .message {
+            padding: 14px 18px;
+            border-radius: 8px;
+            margin-bottom: 25px;
+            font-size: 14px;
+        }
+
+        .message.success {
+            background: #E8F8EF;
+            color: #187344;
+            border: 1px solid #BCE8CD;
+        }
+
+        .message.error {
+            background: #FFF0F0;
+            color: #B42318;
+            border: 1px solid #F5C6C6;
+        }
+
+        /* Services table */
+        .table-container {
+            width: 100%;
+            overflow-x: auto;
+        }
+
+        .services-table {
             width: 100%;
             border-collapse: collapse;
-            margin-top: 25px;
+            min-width: 650px;
         }
 
-        th, td {
-            border: 1px solid #ddd;
-            padding: 12px;
+        .services-table th {
+            background: #EEF0FF;
+            color: #172554;
+            padding: 15px;
             text-align: left;
+            font-size: 14px;
         }
 
-        th {
-            background: #e9efff;
+        .services-table td {
+            padding: 15px;
+            border-bottom: 1px solid #E8EAF2;
+            color: #475569;
+            font-size: 14px;
         }
 
-        .message {
-            color: green;
+        .services-table tr:hover td {
+            background: #F8F9FF;
         }
 
-        .delete {
-            color: red;
+        .delete-button {
+            background: #E5484D;
+            color: #FFFFFF;
+            border: none;
+            padding: 8px 14px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 13px;
+        }
+
+        .delete-button:hover {
+            background: #C92A32;
+        }
+
+        .empty-message {
+            text-align: center;
+            color: #64748B;
+            padding: 25px;
+        }
+
+        @media (max-width: 700px) {
+            .admin-content {
+                width: 94%;
+                margin: 35px auto;
+            }
+
+            .admin-card {
+                padding: 20px;
+            }
+
+            .admin-heading h1 {
+                font-size: 26px;
+            }
         }
     </style>
 </head>
 
 <body>
 
-<div class="container">
+    <!-- Navigation: same structure as homepage -->
+    <header class="header">
+        <nav class="navbar">
 
-    <h1>Manage AI Services</h1>
+            <a href="index.php" class="logo">
+                SkillBridge <span>AI.</span>
+            </a>
 
-    <p class="message">
-        <?php echo htmlspecialchars($message); ?>
-    </p>
+            <ul class="nav-links">
+                <li><a href="index.php">Home</a></li>
+                <li><a href="dashboard.php">Dashboard</a></li>
+                <li><a href="manage_skills.php">Manage Skills</a></li>
+                <li>
+                    <a href="manage_services.php" class="active">
+                        Manage Services
+                    </a>
+                </li>
+            </ul>
 
-    <h2>Add New AI Service</h2>
+        </nav>
+    </header>
 
-    <form method="POST">
+    <main class="admin-content">
 
-        <label>Service Name</label>
-        <input type="text" name="ServiceName" required>
+        <div class="admin-heading">
+            <h1>Manage AI Services</h1>
+            <p>
+                Add, view and manage the AI services offered through SkillBridge AI.
+            </p>
+        </div>
 
-        <label>Service Category</label>
-        <input type="text" name="ServiceCategory">
+        <?php if ($message !== ''): ?>
+            <div class="message <?= $escape($messageType) ?>">
+                <?= $escape($message) ?>
+            </div>
+        <?php endif; ?>
 
-        <label>Service Description</label>
-        <textarea name="ServiceDescription"></textarea>
+        <!-- Add service -->
+        <section class="admin-card">
 
-        <button type="submit" name="add_service">
-            Add Service
-        </button>
+            <h2>Add New AI Service</h2>
 
-    </form>
+            <form method="POST" action="manage_services.php">
 
-    <h2>Available AI Services</h2>
+                <div class="form-group">
+                    <label for="service_name">Service Name</label>
+                    <input
+                        type="text"
+                        id="service_name"
+                        name="service_name"
+                        placeholder="Enter service name"
+                        maxlength="100"
+                        required
+                    >
+                </div>
 
-    <table>
-        <tr>
-            <th>ID</th>
-            <th>Service Name</th>
-            <th>Category</th>
-            <th>Description</th>
-            <th>Action</th>
-        </tr>
+                <div class="form-group">
+                    <label for="service_category">Service Category</label>
+                    <input
+                        type="text"
+                        id="service_category"
+                        name="service_category"
+                        placeholder="Enter service category"
+                        maxlength="100"
+                        required
+                    >
+                </div>
 
-        <?php foreach ($services as $service): ?>
-        <tr>
-            <td><?php echo $service['ServiceID']; ?></td>
+                <div class="form-group">
+                    <label for="service_description">Service Description</label>
+                    <textarea
+                        id="service_description"
+                        name="service_description"
+                        placeholder="Describe the AI service..."
+                    ></textarea>
+                </div>
 
-            <td>
-                <?php echo htmlspecialchars($service['ServiceName']); ?>
-            </td>
+                <button
+                    type="submit"
+                    name="add_service"
+                    class="admin-button"
+                >
+                    + Add Service
+                </button>
 
-            <td>
-                <?php echo htmlspecialchars($service['ServiceCategory'] ?? ''); ?>
-            </td>
+            </form>
 
-            <td>
-                <?php echo htmlspecialchars($service['ServiceDescription'] ?? ''); ?>
-            </td>
+        </section>
 
-            <td>
-                <a class="delete"
-                   href="?delete=<?php echo $service['ServiceID']; ?>"
-                   onclick="return confirm('Delete this service?')">
-                   Delete
+        <!-- Display services -->
+        <section class="admin-card">
+
+            <h2>Available AI Services</h2>
+
+            <div class="table-container">
+
+                <table class="services-table">
+
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Service Name</th>
+                            <th>Category</th>
+                            <th>Description</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+
+                        <?php if (!empty($services)): ?>
+
+                            <?php foreach ($services as $service): ?>
+
+                                <tr>
+                                    <td>
+                                        <?= $escape($service['ServiceID']) ?>
+                                    </td>
+
+                                    <td>
+                                        <?= $escape($service['ServiceName']) ?>
+                                    </td>
+
+                                    <td>
+                                        <?= $escape($service['ServiceCategory']) ?>
+                                    </td>
+
+                                    <td>
+                                        <?= $escape($service['ServiceDescription'] ?? '') ?>
+                                    </td>
+
+                                    <td>
+                                        <form
+                                            method="POST"
+                                            action="manage_services.php"
+                                            onsubmit="return confirm('Are you sure you want to delete this service?');"
+                                        >
+                                            <input
+                                                type="hidden"
+                                                name="service_id"
+                                                value="<?= $escape($service['ServiceID']) ?>"
+                                            >
+
+                                            <button
+                                                type="submit"
+                                                name="delete_service"
+                                                class="delete-button"
+                                            >
+                                                Delete
+                                            </button>
+                                        </form>
+                                    </td>
+                                </tr>
+
+                            <?php endforeach; ?>
+
+                        <?php else: ?>
+
+                            <tr>
+                                <td colspan="5" class="empty-message">
+                                    No AI services found.
+                                </td>
+                            </tr>
+
+                        <?php endif; ?>
+
+                    </tbody>
+
+                </table>
+
+            </div>
+
+        </section>
+
+    </main>
+
+    <!-- Footer: same structure as homepage -->
+    <footer class="footer">
+
+        <div class="footer-container">
+
+            <div class="footer-about">
+                <a href="index.php" class="footer-logo">
+                    SkillBridge <span>AI.</span>
                 </a>
-            </td>
-        </tr>
-        <?php endforeach; ?>
 
-    </table>
+                <p>
+                    Connecting AI talent with opportunities.
+                    Discover skilled professionals and bring
+                    innovative ideas to life.
+                </p>
+            </div>
 
-</div>
+            <div class="footer-links">
+                <h3>Quick Links</h3>
+                <a href="index.php">Home</a>
+                <a href="projects/">Explore Projects</a>
+                <a href="freelancer/">Find Freelancers</a>
+                <a href="dashboard.php">Admin Dashboard</a>
+            </div>
+
+            <div class="footer-links">
+                <h3>For Members</h3>
+                <a href="auth/login.php">Login</a>
+                <a href="auth/register.php">Create Account</a>
+                <a href="manage_skills.php">Manage Skills</a>
+                <a href="manage_services.php">Manage Services</a>
+            </div>
+
+            <div class="footer-contact">
+                <h3>Contact Us</h3>
+
+                <p>
+                    Email:
+                    <a href="mailto:skillbridgeai@gmail.com">
+                        skillbridgeai@gmail.com
+                    </a>
+                </p>
+
+                <p>Platform: AI Freelancing Marketplace</p>
+            </div>
+
+        </div>
+
+        <div class="footer-bottom">
+            <p>© 2026 SkillBridge AI. All rights reserved.</p>
+            <p>Connecting AI Talent with Opportunities.</p>
+        </div>
+
+    </footer>
 
 </body>
 </html>
