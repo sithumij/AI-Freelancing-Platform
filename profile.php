@@ -162,6 +162,10 @@ $csrfToken = csrf_token();
 <main class="auth-page">
     <div class="auth-topbar">
         <a class="auth-inline-link" href="<?= e(app_url('index.php')) ?>">← SkillBridge AI home</a>
+        <nav aria-label="Account pages" style="display: flex; gap: 16px;">
+            <a class="auth-inline-link" href="<?= e(app_url('payments.php')) ?>">Payments</a>
+            <a class="auth-inline-link" href="<?= e(app_url('reviews.php')) ?>">Reviews</a>
+        </nav>
         <form method="post" action="<?= e(app_url('auth/logout.php')) ?>">
             <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
             <button
