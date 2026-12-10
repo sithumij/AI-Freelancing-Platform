@@ -63,8 +63,10 @@ $csrfToken = csrf_token();
     <link rel="stylesheet" href="<?= e(app_url('assets/css/auth.css')) ?>">
 </head>
 <body>
-<main class="auth-page">
+<main class="auth-page login-page">
     <div class="auth-card auth-card--narrow">
+        <a href="<?= e(app_url('index.php')) ?>" class="auth-brand">
+    SkillBridge <span>AI.</span></a>
         <h1>Welcome back</h1>
         <p class="auth-intro">Log in to manage your SkillBridge AI profile.</p>
 

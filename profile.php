@@ -164,10 +164,28 @@ $csrfToken = csrf_token();
         <a class="auth-inline-link" href="<?= e(app_url('index.php')) ?>">← SkillBridge AI home</a>
         <form method="post" action="<?= e(app_url('auth/logout.php')) ?>">
             <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
-            <button type="submit">Log out</button>
+            <button
+    type="submit"
+    style="
+        appearance: none;
+        padding: 11px 24px;
+        border: 1px solid #4F67E8;
+        border-radius: 9px;
+        background: #FFFFFF;
+        color: #354DC8;
+        font-family: 'Segoe UI', Arial, sans-serif;
+        font-size: 14px;
+        font-weight: 700;
+        cursor: pointer;
+    "
+>
+    Log out
+</button>
         </form>
     </div>
     <div class="auth-card">
+        <a class="auth-brand" href="<?= e(app_url('index.php')) ?>">
+    SkillBridge <span>AI.</span></a>
         <h1>My <?= e(strtolower($role)) ?> profile</h1>
         <p class="auth-intro">Signed in as <?= e($profile['Email']) ?>.</p>
         <?php if ($success !== ''): ?>
